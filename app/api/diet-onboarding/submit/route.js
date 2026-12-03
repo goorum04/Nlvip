@@ -38,6 +38,24 @@ export async function POST(req) {
 
     // Update the request with answers and set status to 'submitted'
     // Status 'submitted' means it's waiting for Admin review
+    // Fotos obligatorias: el socio debe haber subido sus fotos iniciales
+    // justo antes de enviar (la app las sube primero). Solo se exige cuando
+    // lo envía el propio socio; el staff puede rellenarlo por él.
+    if (user.id === memberId) {
+      const since = new Date(Date.now() - 6 * 60 * 60 * 1000).toISOString()
+      const { count: photoCount } = await supabaseAdmin
+        .from('progress_photos')
+        .select('id', { count: 'exact', head: true })
+        .eq('member_id', memberId)
+        .eq('notes', 'Foto inicial cuestionario nutricional')
+        .gte('created_at', since)
+      if ((photoCount || 0) < 3) {
+        return NextResponse.json({
+          error: 'Faltan tus fotos. Sube las fotos de frente, de lado y de espalda para poder enviar el cuestionario.',
+        }, { status: 400 })
+      }
+    }
+
     const { error } = await supabaseAdmin
       .from('diet_onboarding_requests')
       .update({

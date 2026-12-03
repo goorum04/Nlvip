@@ -81,6 +81,14 @@ export default function AdminDashboard({ user, profile, setProfile, onLogout }) 
   const [pendingCheckins, setPendingCheckins] = useState([])
   const [selectedRequestAnswers, setSelectedRequestAnswers] = useState(null)
   const [dietDraft, setDietDraft] = useState(null)
+  // Rutina que se genera A LA VEZ que la dieta del cuestionario, para mandar
+  // al socio el planning completo de una vez (antes solo salía la dieta y la
+  // rutina había que pedírsela aparte al asistente).
+  // { status: 'loading' | 'ready' | 'error', memberId, routine, error }
+  const [routineDraft, setRoutineDraft] = useState(null)
+  const [includeRoutine, setIncludeRoutine] = useState(true)
+  const [routineCorrection, setRoutineCorrection] = useState('')
+  const [refiningRoutine, setRefiningRoutine] = useState(false)
   // Generar el borrador puede tardar bastante (llamada a OpenAI). Corre en
   // segundo plano en el servidor para que minimizar/cerrar la app mientras
   // se genera no la corte — igual que ya hace el asistente de IA.
@@ -451,8 +459,57 @@ export default function AdminDashboard({ user, profile, setProfile, onLogout }) 
     }
   }
 
+  const ROUTINE_GOAL_FROM_ONBOARDING = { perder_grasa: 'definición', mantenimiento: 'hipertrofia', ganar_masa: 'hipertrofia' }
+
+  const generateRoutineForRequest = async (request) => {
+    const memberId = request.member_id
+    setRoutineDraft({ status: 'loading', memberId, routine: null, error: null })
+    try {
+      const goal = ROUTINE_GOAL_FROM_ONBOARDING[request.responses?.objetivo] || 'hipertrofia'
+      const res = await authFetch('/api/generate-routine', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          member_id: memberId,
+          criteria: { days_per_week: 4, goal, level: 'intermedio', session_duration_min: 60 },
+        }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok || !data.preview) throw new Error(data.error || 'No se pudo generar la rutina')
+      setRoutineDraft(prev => (prev?.memberId === memberId ? { status: 'ready', memberId, routine: data.preview, error: null } : prev))
+    } catch (e) {
+      setRoutineDraft(prev => (prev?.memberId === memberId ? { status: 'error', memberId, routine: null, error: e.message } : prev))
+    }
+  }
+
+  const handleRefineRoutineDraft = async () => {
+    const text = routineCorrection.trim()
+    if (!text || routineDraft?.status !== 'ready') return
+    setRefiningRoutine(true)
+    try {
+      const res = await authFetch('/api/refine-routine', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ routine: routineDraft.routine, correction: text, memberId: routineDraft.memberId }),
+      })
+      const data = await res.json().catch(() => ({}))
+      if (!res.ok || !data.updatedRoutine) throw new Error(data.error || 'No se pudo corregir la rutina')
+      setRoutineDraft(prev => ({ ...prev, routine: data.updatedRoutine }))
+      setRoutineCorrection('')
+      toast({ title: '✅ Rutina corregida', description: data.changeSummary || 'La IA ha aplicado tu indicación.' })
+    } catch (e) {
+      toast({ title: 'Error al corregir la rutina', description: e.message, variant: 'destructive' })
+    } finally {
+      setRefiningRoutine(false)
+    }
+  }
+
   const handleGenerateDietFromRequest = async (request) => {
     setGeneratingDietId(request.id)
+    setIncludeRoutine(true)
+    setRoutineCorrection('')
+    // La rutina va en paralelo: no espera a la dieta ni la retrasa.
+    generateRoutineForRequest(request)
     try {
       const res = await authFetch('/api/diet-onboarding/generate-draft', {
         method: 'POST',
@@ -612,8 +669,28 @@ export default function AdminDashboard({ user, profile, setProfile, onLogout }) 
         }
       }
 
-      toast({ title: '¡Plan Asignado!', description: 'La dieta revisada ha sido asignada al socio.' })
+      let routineAssigned = false
+      if (includeRoutine && routineDraft?.status === 'ready' && routineDraft.memberId === dietDraft.memberId) {
+        try {
+          const r = await authFetch('/api/save-routine', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ member_id: dietDraft.memberId, routine: routineDraft.routine }),
+          })
+          const rd = await r.json().catch(() => ({}))
+          if (!r.ok) throw new Error(rd.error || 'No se pudo asignar la rutina')
+          routineAssigned = true
+        } catch (routineErr) {
+          toast({ title: 'La dieta se ha asignado, pero la rutina no', description: routineErr.message, variant: 'destructive' })
+        }
+      }
+
+      toast({
+        title: '¡Plan Asignado!',
+        description: routineAssigned ? 'La dieta y la rutina se han asignado al socio.' : 'La dieta revisada ha sido asignada al socio.',
+      })
       setDietDraft(null)
+      setRoutineDraft(null)
       loadDietRequests()
       loadDietTemplates()
     } catch (error) {
@@ -2828,21 +2905,22 @@ export default function AdminDashboard({ user, profile, setProfile, onLogout }) 
       </main>
 
       {/* Diet Validation Modal */}
-      <Dialog open={dietDraft !== null} onOpenChange={(val) => { if (!val) { setDietDraft(null); setDraftCorrectionHistory([]); setDraftCorrection('') } }}>
-        <DialogContent className="bg-[#1a1a1a] border-violet-500/20 text-white max-w-4xl max-h-[90vh] overflow-y-auto">
+      <Dialog open={dietDraft !== null} onOpenChange={(val) => { if (!val) { setDietDraft(null); setRoutineDraft(null); setDraftCorrectionHistory([]); setDraftCorrection('') } }}>
+        <DialogContent className="bg-[#1a1a1a] border-violet-500/20 text-white max-w-4xl max-h-[90vh] overflow-y-auto grid-cols-[minmax(0,1fr)]">
           <DialogHeader>
             <DialogTitle className="text-xl font-bold flex items-center gap-2">
               <Bot className="w-6 h-6 text-violet-400" />
               Revisar Propuesta de Inteligencia Artificial
             </DialogTitle>
             <DialogDescription className="text-gray-400">
-              Edita las macros y las comidas sugeridas por el sistema antes de enviarlas y asignarlas al socio.
+              Revisa la dieta y la rutina propuestas, corrígelas si hace falta y asígnalas al socio de una vez.
             </DialogDescription>
           </DialogHeader>
 
           {dietDraft && (
             <div className="space-y-6 py-4">
-              <div className="grid grid-cols-4 gap-4">
+              <h3 className="text-base font-black text-white flex items-center gap-2 border-b border-white/10 pb-2">🍽️ Dieta</h3>
+              <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
                 <div>
                   <Label className="text-gray-400">Calorías (kcal)</Label>
                   <Input
@@ -2905,7 +2983,7 @@ export default function AdminDashboard({ user, profile, setProfile, onLogout }) 
               <div className="rounded-xl border border-violet-500/20 bg-violet-500/5 p-4 space-y-3">
                 <div className="flex items-center gap-2">
                   <Sparkles className="w-4 h-4 text-violet-400" />
-                  <span className="text-violet-300 text-sm font-semibold">Corregir con IA</span>
+                  <span className="text-violet-300 text-sm font-semibold">Corregir la dieta con IA</span>
                   {isRecordingCorrection && (
                     <span className="ml-auto flex items-center gap-1.5 text-red-400 text-xs animate-pulse">
                       <span className="w-2 h-2 rounded-full bg-red-500 inline-block" />
@@ -2974,17 +3052,84 @@ export default function AdminDashboard({ user, profile, setProfile, onLogout }) 
                 </p>
               </div>
 
+              {/* RUTINA — se genera a la vez que la dieta */}
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-3 border-b border-white/10 pb-2">
+                  <h3 className="text-base font-black text-white flex items-center gap-2">🏋️ Rutina</h3>
+                  <label className="flex items-center gap-2 text-xs text-gray-300 cursor-pointer select-none">
+                    <input type="checkbox" className="accent-violet-500 w-4 h-4" checked={includeRoutine} onChange={(e) => setIncludeRoutine(e.target.checked)} />
+                    Asignar también la rutina
+                  </label>
+                </div>
+
+                {routineDraft?.status === 'loading' && (
+                  <div className="flex items-center gap-2 text-sm text-gray-400 py-4">
+                    <Loader2 className="w-4 h-4 animate-spin text-violet-400" /> Generando la rutina según su cuestionario… (1-2 min)
+                  </div>
+                )}
+
+                {routineDraft?.status === 'error' && (
+                  <div className="rounded-xl border border-red-500/30 bg-red-500/5 p-3 flex items-center justify-between gap-3">
+                    <p className="text-sm text-red-300">No se pudo generar la rutina: {routineDraft.error}</p>
+                    <Button size="sm" variant="outline" className="shrink-0" onClick={() => {
+                      const req = (dietRequests || []).find(r => r.id === dietDraft.requestId) || { member_id: dietDraft.memberId, responses: dietDraft.responses }
+                      generateRoutineForRequest(req)
+                    }}>Reintentar</Button>
+                  </div>
+                )}
+
+                {routineDraft?.status === 'ready' && routineDraft.routine && (
+                  <div className="space-y-3">
+                    <div className="rounded-xl bg-black/40 border border-white/10 p-4 space-y-3">
+                      <div>
+                        <p className="text-white font-bold">{routineDraft.routine.routine_name}</p>
+                        {routineDraft.routine.routine_description && <p className="text-xs text-gray-400 mt-1">{routineDraft.routine.routine_description}</p>}
+                        {routineDraft.routine.medical_rationale && <p className="text-xs text-emerald-300/80 mt-1">{routineDraft.routine.medical_rationale}</p>}
+                      </div>
+                      {(routineDraft.routine.days || []).map(day => (
+                        <div key={day.day_number}>
+                          <p className="text-[11px] font-bold uppercase tracking-wide text-violet-300">Día {day.day_number} · {day.day_name}</p>
+                          <ul className="mt-1 space-y-0.5">
+                            {(day.exercises || []).map((ex, i) => (
+                              <li key={i} className="text-xs text-gray-300 flex justify-between gap-3">
+                                <span className="min-w-0">{ex.exercise_name}{ex.superset_group ? <span className="text-fuchsia-300"> · bi-serie {ex.superset_group}</span> : null}</span>
+                                <span className="shrink-0 tabular-nums text-gray-400">{ex.sets}×{ex.reps} · {ex.rest_seconds}s</span>
+                              </li>
+                            ))}
+                          </ul>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="flex gap-2">
+                      <Input
+                        placeholder='Corregir la rutina: "5 días en vez de 4", "quita el peso muerto"…'
+                        className="bg-black/50 border-[#2a2a2a] text-white text-sm flex-1"
+                        value={routineCorrection}
+                        onChange={(e) => setRoutineCorrection(e.target.value)}
+                        onKeyDown={(e) => e.key === 'Enter' && handleRefineRoutineDraft()}
+                        disabled={refiningRoutine}
+                      />
+                      <Button onClick={handleRefineRoutineDraft} disabled={refiningRoutine || !routineCorrection.trim()} className="bg-violet-600 hover:bg-violet-500 text-white shrink-0">
+                        {refiningRoutine ? <Loader2 className="w-4 h-4 animate-spin" /> : <Sparkles className="w-4 h-4" />}
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
               <div className="flex gap-4 pt-4">
-                <Button variant="outline" className="w-1/3 border-[#2a2a2a] text-white" onClick={() => { setDietDraft(null); setDraftCorrectionHistory([]); setDraftCorrection('') }}>
+                <Button variant="outline" className="w-1/3 border-[#2a2a2a] text-white" onClick={() => { setDietDraft(null); setRoutineDraft(null); setDraftCorrectionHistory([]); setDraftCorrection('') }}>
                   Cancelar
                 </Button>
                 <Button
-                  disabled={loading}
+                  disabled={loading || (includeRoutine && routineDraft?.status === 'loading')}
                   className="w-2/3 bg-gradient-to-r from-violet-600 to-cyan-600 font-bold"
                   onClick={handleAssignDraftDiet}
                 >
                   {loading ? <Loader2 className="w-5 h-5 mr-2 animate-spin" /> : <Send className="w-5 h-5 mr-2" />}
-                  Confirmar y Asignar Dieta
+                  {includeRoutine && routineDraft?.status === 'loading'
+                    ? 'Esperando a la rutina…'
+                    : includeRoutine && routineDraft?.status === 'ready' ? 'Confirmar y asignar dieta y rutina' : 'Confirmar y asignar dieta'}
                 </Button>
               </div>
             </div>

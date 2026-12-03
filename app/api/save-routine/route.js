@@ -29,6 +29,7 @@ const daySchema = z.object({
 const routineSchema = z.object({
   routine_name: z.string().min(1).max(120),
   routine_description: z.string().max(500).nullable().optional(),
+  medical_rationale: z.string().max(4000).nullable().optional(),
   days: z.array(daySchema).min(1).max(7)
 })
 

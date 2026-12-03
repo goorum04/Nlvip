@@ -145,6 +145,13 @@ export function DietOnboardingForm({ requestId, memberId, onComplete }) {
         missing.push(label)
       }
     }
+    // Las 4 fotos son obligatorias (el entrenador las necesita para el plan y
+    // para comparar en las revisiones). Antes eran opcionales y muchos socios
+    // enviaban el cuestionario sin ellas.
+    const photoLabels = { front: 'Foto de frente', side: 'Foto lado izquierdo', side_right: 'Foto lado derecho', back: 'Foto de espalda' }
+    for (const [key, label] of Object.entries(photoLabels)) {
+      if (!photos[key]) missing.push(label)
+    }
     return missing
   }
 
@@ -212,7 +219,8 @@ export function DietOnboardingForm({ requestId, memberId, onComplete }) {
         const { error: uploadError } = await supabase.storage
           .from('progress_photos')
           .upload(path, file, { upsert: true })
-        if (!uploadError) {
+        if (uploadError) throw new Error('No se pudo subir una de las fotos. Revisa tu conexión e inténtalo de nuevo.')
+        {
           await supabase.from('progress_photos').insert({
             member_id: memberId,
             photo_url: path,
@@ -551,14 +559,14 @@ export function DietOnboardingForm({ requestId, memberId, onComplete }) {
             />
           </div>
 
-          {/* Optional body photos */}
+          {/* Body photos (obligatorias) */}
           <div className="rounded-xl border border-white/10 bg-white/[0.02] p-4 space-y-3">
             <div className="flex items-center gap-2">
               <CameraIcon className="w-4 h-4 text-cyan-400" />
-              <Label className="text-cyan-300 text-sm font-semibold">Fotos corporales <span className="text-gray-500 font-normal">(opcional)</span></Label>
+              <Label className="text-cyan-300 text-sm font-semibold">Fotos corporales <span className="text-amber-400 font-normal">(obligatorias)</span></Label>
             </div>
             <p className="text-gray-500 text-[11px] leading-relaxed">
-              Subir fotos ayuda a personalizar mejor tu plan. Son privadas y solo las verá tu entrenador. Por las normas de la App Store, las chicas tienen que hacérselas con top o sujetador deportivo. Si no quieres, déjalo en blanco y pulsa solicitar.
+              Necesitamos las 4 fotos para preparar tu plan y ver tu evolución. Son privadas y solo las verá tu entrenador. Por las normas de la App Store, las chicas tienen que hacérselas con top o sujetador deportivo.
             </p>
             <div className="grid grid-cols-4 gap-2">
               {[
@@ -617,10 +625,14 @@ export function DietOnboardingForm({ requestId, memberId, onComplete }) {
               <Button
                 variant="ghost"
                 size="sm"
-                onClick={() => { setValidationError(null); setStep(6) }}
+                onClick={() => {
+                  setValidationError(null)
+                  // Si solo faltan fotos, se quedan en esta pantalla (las fotos están aquí).
+                  if (validationError.some(f => !f.startsWith('Foto'))) setStep(6)
+                }}
                 className="text-amber-400 text-xs hover:text-amber-300 w-full mt-1"
               >
-                Volver a completar las medidas →
+                {validationError.some(f => !f.startsWith('Foto')) ? 'Volver a completar las medidas →' : 'Entendido, añado las fotos'}
               </Button>
             </div>
           )}

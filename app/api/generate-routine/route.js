@@ -5,6 +5,9 @@ import { z } from 'zod'
 import { checkRateLimit, getIdentifier } from '@/lib/rateLimit'
 import { generateRoutineForMember } from '@/lib/routineGeneration'
 
+// Generar una rutina encadena varias llamadas a la IA (1-2 min).
+export const maxDuration = 300
+
 const criteriaSchema = z.object({
   days_per_week: z.number().int().min(1).max(7),
   goal: z.string().min(1),
