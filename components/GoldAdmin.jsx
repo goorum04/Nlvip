@@ -114,7 +114,7 @@ export function GoldAdminToday({
     <div className="space-y-5 nl-stagger">
       <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
         <ActionTile icon={ClipboardCheck} value={pendingCheckinsCount} label="Revisiones" sub="por revisar" onClick={() => onGo('checkins')} />
-        <ActionTile icon={FileCheck} value={pendingDietSubmissions} label="Cuestionarios" sub="nutricionales nuevos" onClick={() => onGo('diets')} />
+        <ActionTile icon={FileCheck} value={pendingDietSubmissions} label="Cuestionarios" sub="iniciales por revisar" onClick={() => onGo('checkins')} />
         <ActionTile icon={Dumbbell} value={membersWithoutWorkout.length} label="Sin rutina" sub="socios sin asignar" onClick={() => onGo('members', 'sin_rutina')} />
         <ActionTile icon={Apple} value={membersWithoutDiet.length} label="Sin dieta" sub="socios sin asignar" onClick={() => onGo('members', 'sin_dieta')} />
       </div>

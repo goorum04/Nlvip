@@ -132,7 +132,7 @@ function StepsCompliance({ summary, declared }) {
   )
 }
 
-function DietDraftPreview({ content }) {
+export function DietDraftPreview({ content }) {
   return (
     <div className="bg-black/30 rounded-xl border border-[#2a2a2a] p-4 max-h-96 overflow-y-auto">
       <pre className="text-xs text-gray-300 whitespace-pre-wrap font-sans leading-relaxed">{content}</pre>
@@ -140,7 +140,7 @@ function DietDraftPreview({ content }) {
   )
 }
 
-function RoutineDraftPreview({ routine }) {
+export function RoutineDraftPreview({ routine }) {
   if (!routine?.days) return null
   return (
     <div className="space-y-3 max-h-96 overflow-y-auto">

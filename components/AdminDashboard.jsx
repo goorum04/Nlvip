@@ -40,35 +40,8 @@ import { useBackgroundJob } from '@/hooks/useBackgroundJob'
 import { useMemberActivity, MemberActivityLine } from './MemberNudge'
 import { BroadcastUpdateButton } from './BroadcastUpdateButton'
 
-// Botón de dictado: añade al campo lo que se dice por voz (Chrome/Safari).
-function DictationButton({ onText, disabled }) {
-  const [rec, setRec] = useState(null)
-  const toggle = () => {
-    if (rec) { rec.stop(); return }
-    const SR = typeof window !== 'undefined' && (window.SpeechRecognition || window.webkitSpeechRecognition)
-    if (!SR) { alert('El dictado por voz no está disponible en este navegador.'); return }
-    const r = new SR()
-    r.lang = 'es-ES'
-    r.interimResults = false
-    r.continuous = true
-    r.onresult = (e) => {
-      let t = ''
-      for (let i = e.resultIndex; i < e.results.length; i++) if (e.results[i].isFinal) t += e.results[i][0].transcript
-      if (t.trim()) onText(t.trim())
-    }
-    r.onend = () => setRec(null)
-    r.onerror = () => setRec(null)
-    r.start()
-    setRec(r)
-  }
-  return (
-    <Button type="button" size="icon" variant="ghost" disabled={disabled} onClick={toggle}
-      title={rec ? 'Detener dictado' : 'Dictar por voz'}
-      className={`h-10 w-10 shrink-0 rounded-xl ${rec ? 'bg-red-500 text-white animate-pulse hover:bg-red-600' : 'border border-violet-500/30 text-violet-400 hover:bg-violet-500/10'}`}>
-      <Mic className="w-4 h-4" />
-    </Button>
-  )
-}
+import { DictationButton } from './DictationButton'
+import { OnboardingReviewPanel } from './OnboardingReviewPanel'
 
 export default function AdminDashboard({ user, profile, setProfile, onLogout }) {
   // Diseño negro y oro (en pruebas, ver lib/design.js)
@@ -1504,9 +1477,9 @@ export default function AdminDashboard({ user, profile, setProfile, onLogout }) 
             >
               <FileCheck className="w-4 h-4" />
               Revisiones
-              {pendingCheckinsCount > 0 && (
+              {pendingCheckinsCount + pendingDietSubmissions > 0 && (
                 <span className="absolute -top-1 -right-1 min-w-[18px] h-[18px] px-1 bg-red-500 text-white text-[10px] font-black rounded-full flex items-center justify-center animate-pulse">
-                  {pendingCheckinsCount}
+                  {pendingCheckinsCount + pendingDietSubmissions}
                 </span>
               )}
             </Button>
@@ -1876,6 +1849,13 @@ export default function AdminDashboard({ user, profile, setProfile, onLogout }) 
 
           {/* Socios */}
           <TabsContent value="checkins" className="space-y-4">
+            {pendingDietSubmissions > 0 && (
+              <>
+                <p className="text-xs font-bold uppercase tracking-wider text-violet-300/80">Cuestionarios iniciales</p>
+                <OnboardingReviewPanel requests={dietRequests} onRefresh={() => { loadDietRequests(); loadAllAssignments(); loadDietTemplates() }} variant={isGold ? 'queue' : undefined} />
+                <p className="text-xs font-bold uppercase tracking-wider text-violet-300/80 pt-4">Revisiones periódicas</p>
+              </>
+            )}
             <CheckInReviewPanel checkins={pendingCheckins} onRefresh={loadPendingCheckins} variant={isGold ? 'queue' : undefined} />
           </TabsContent>
 
@@ -2328,11 +2308,11 @@ export default function AdminDashboard({ user, profile, setProfile, onLogout }) 
                         <Button
                           size="sm"
                           disabled={generatingDietId === req.id}
-                          onClick={() => openPlanSetup(req)}
+                          onClick={() => (req.status === 'submitted' ? goToTab('checkins') : openPlanSetup(req))}
                           className="bg-gradient-to-r from-violet-600 to-cyan-600 text-white shadow-lg shadow-cyan-500/20"
                         >
                           {generatingDietId === req.id ? <Loader2 className="w-4 h-4 animate-spin mr-1" /> : <Bot className="w-4 h-4 mr-1" />}
-                          Generar con IA
+                          {req.status === 'submitted' ? 'Revisar y generar' : 'Generar con IA'}
                         </Button>
                       </div>
                     </div>
@@ -3296,7 +3276,7 @@ export default function AdminDashboard({ user, profile, setProfile, onLogout }) 
           sections={ADMIN_SECTIONS}
           activeSection={adminSectionForTab(activeTab)}
           onSection={goToSection}
-          badges={{ revisiones: pendingCheckinsCount, contenido: pendingDietSubmissions }}
+          badges={{ revisiones: pendingCheckinsCount + pendingDietSubmissions }}
         />
       )}
       {showDietBuilder && (
