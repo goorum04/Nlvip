@@ -17,6 +17,8 @@ const schema = z.object({
   memberId: z.string().uuid(),
   responses: z.record(z.string(), z.unknown()).nullable().optional(),
   background: z.boolean().optional(),
+  // Indicaciones del entrenador ANTES de generar ("hazla con 4 comidas", "sin lácteos"...).
+  extraNotes: z.string().max(3000).optional().nullable(),
 })
 
 // Traduce el error técnico de rechazo del modelo (visto en producción: el
@@ -80,7 +82,7 @@ export async function POST(req) {
     if (!parsed.success) {
       return NextResponse.json({ error: parsed.error.errors[0].message }, { status: 400 })
     }
-    const { memberId, responses: rawResponses, background = false } = parsed.data
+    const { memberId, responses: rawResponses, background = false, extraNotes = '' } = parsed.data
     const responses = rawResponses || {}
 
     // Extraer valores del cuestionario de onboarding para pasarlos como overrides
@@ -135,6 +137,7 @@ export async function POST(req) {
         workSchedule,
         mealSchedule,
         medConditions: formMedical,
+        extraNotes: extraNotes || '',
       })
 
       const payload = {

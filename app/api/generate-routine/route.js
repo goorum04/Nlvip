@@ -14,7 +14,7 @@ const criteriaSchema = z.object({
   level: z.enum(['principiante', 'intermedio', 'avanzado']),
   equipment: z.array(z.string()).optional(),
   session_duration_min: z.number().int().min(15).max(180).optional(),
-  notes: z.string().max(500).optional(),
+  notes: z.string().max(3000).optional(),
   allow_supersets: z.boolean().optional()
 })
 

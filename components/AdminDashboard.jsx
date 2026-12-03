@@ -40,6 +40,36 @@ import { useBackgroundJob } from '@/hooks/useBackgroundJob'
 import { useMemberActivity, MemberActivityLine } from './MemberNudge'
 import { BroadcastUpdateButton } from './BroadcastUpdateButton'
 
+// Botón de dictado: añade al campo lo que se dice por voz (Chrome/Safari).
+function DictationButton({ onText, disabled }) {
+  const [rec, setRec] = useState(null)
+  const toggle = () => {
+    if (rec) { rec.stop(); return }
+    const SR = typeof window !== 'undefined' && (window.SpeechRecognition || window.webkitSpeechRecognition)
+    if (!SR) { alert('El dictado por voz no está disponible en este navegador.'); return }
+    const r = new SR()
+    r.lang = 'es-ES'
+    r.interimResults = false
+    r.continuous = true
+    r.onresult = (e) => {
+      let t = ''
+      for (let i = e.resultIndex; i < e.results.length; i++) if (e.results[i].isFinal) t += e.results[i][0].transcript
+      if (t.trim()) onText(t.trim())
+    }
+    r.onend = () => setRec(null)
+    r.onerror = () => setRec(null)
+    r.start()
+    setRec(r)
+  }
+  return (
+    <Button type="button" size="icon" variant="ghost" disabled={disabled} onClick={toggle}
+      title={rec ? 'Detener dictado' : 'Dictar por voz'}
+      className={`h-10 w-10 shrink-0 rounded-xl ${rec ? 'bg-red-500 text-white animate-pulse hover:bg-red-600' : 'border border-violet-500/30 text-violet-400 hover:bg-violet-500/10'}`}>
+      <Mic className="w-4 h-4" />
+    </Button>
+  )
+}
+
 export default function AdminDashboard({ user, profile, setProfile, onLogout }) {
   // Diseño negro y oro (en pruebas, ver lib/design.js)
   const [isGold] = useState(() => isGoldDesign())
@@ -87,6 +117,10 @@ export default function AdminDashboard({ user, profile, setProfile, onLogout }) 
   // { status: 'loading' | 'ready' | 'error', memberId, routine, error }
   const [routineDraft, setRoutineDraft] = useState(null)
   const [includeRoutine, setIncludeRoutine] = useState(true)
+  // Paso previo a generar: el entrenador puede dar indicaciones a la dieta y a
+  // la rutina ANTES de que la IA las haga (antes solo podía corregir después).
+  const [planSetup, setPlanSetup] = useState(null)
+  const [lastPlanOptions, setLastPlanOptions] = useState(null)
   const [routineCorrection, setRoutineCorrection] = useState('')
   const [refiningRoutine, setRefiningRoutine] = useState(false)
   // Generar el borrador puede tardar bastante (llamada a OpenAI). Corre en
@@ -461,18 +495,22 @@ export default function AdminDashboard({ user, profile, setProfile, onLogout }) 
 
   const ROUTINE_GOAL_FROM_ONBOARDING = { perder_grasa: 'definición', mantenimiento: 'hipertrofia', ganar_masa: 'hipertrofia' }
 
-  const generateRoutineForRequest = async (request) => {
+  const generateRoutineForRequest = async (request, opts = {}) => {
     const memberId = request.member_id
     setRoutineDraft({ status: 'loading', memberId, routine: null, error: null })
     try {
       const goal = ROUTINE_GOAL_FROM_ONBOARDING[request.responses?.objetivo] || 'hipertrofia'
+      const criteria = {
+        days_per_week: opts.days || 4,
+        goal,
+        level: opts.level || 'intermedio',
+        session_duration_min: 60,
+      }
+      if (opts.routineNotes?.trim()) criteria.notes = opts.routineNotes.trim()
       const res = await authFetch('/api/generate-routine', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          member_id: memberId,
-          criteria: { days_per_week: 4, goal, level: 'intermedio', session_duration_min: 60 },
-        }),
+        body: JSON.stringify({ member_id: memberId, criteria }),
       })
       const data = await res.json().catch(() => ({}))
       if (!res.ok || !data.preview) throw new Error(data.error || 'No se pudo generar la rutina')
@@ -504,12 +542,18 @@ export default function AdminDashboard({ user, profile, setProfile, onLogout }) 
     }
   }
 
-  const handleGenerateDietFromRequest = async (request) => {
+  const openPlanSetup = (request) => {
+    setPlanSetup({ request, dietNotes: '', routineNotes: '', withRoutine: true, days: 4, level: 'intermedio' })
+  }
+
+  const handleGenerateDietFromRequest = async (request, opts = {}) => {
     setGeneratingDietId(request.id)
-    setIncludeRoutine(true)
+    setLastPlanOptions(opts)
+    setIncludeRoutine(opts.withRoutine !== false)
     setRoutineCorrection('')
     // La rutina va en paralelo: no espera a la dieta ni la retrasa.
-    generateRoutineForRequest(request)
+    if (opts.withRoutine !== false) generateRoutineForRequest(request, opts)
+    else setRoutineDraft(null)
     try {
       const res = await authFetch('/api/diet-onboarding/generate-draft', {
         method: 'POST',
@@ -519,6 +563,7 @@ export default function AdminDashboard({ user, profile, setProfile, onLogout }) 
           memberId: request.member_id,
           responses: request.responses,
           background: true,
+          extraNotes: opts.dietNotes?.trim() || undefined,
         })
       })
       const { jobId, error: startError } = await res.json()
@@ -2283,7 +2328,7 @@ export default function AdminDashboard({ user, profile, setProfile, onLogout }) 
                         <Button
                           size="sm"
                           disabled={generatingDietId === req.id}
-                          onClick={() => handleGenerateDietFromRequest(req)}
+                          onClick={() => openPlanSetup(req)}
                           className="bg-gradient-to-r from-violet-600 to-cyan-600 text-white shadow-lg shadow-cyan-500/20"
                         >
                           {generatingDietId === req.id ? <Loader2 className="w-4 h-4 animate-spin mr-1" /> : <Bot className="w-4 h-4 mr-1" />}
@@ -2904,6 +2949,100 @@ export default function AdminDashboard({ user, profile, setProfile, onLogout }) 
         </Tabs>
       </main>
 
+      {/* Paso previo: indicaciones antes de generar dieta y rutina */}
+      <Dialog open={planSetup !== null} onOpenChange={(val) => { if (!val) setPlanSetup(null) }}>
+        <DialogContent className="bg-[#1a1a1a] border-violet-500/20 text-white max-w-2xl max-h-[90vh] overflow-y-auto grid-cols-[minmax(0,1fr)]">
+          <DialogHeader>
+            <DialogTitle className="text-xl font-bold flex items-center gap-2">
+              <Bot className="w-6 h-6 text-violet-400" />
+              Plan para {planSetup?.request?.member?.name || 'el socio'}
+            </DialogTitle>
+            <DialogDescription className="text-gray-400">
+              Dile a la IA cómo quieres la dieta y la rutina antes de generarlas. Si lo dejas en blanco, las hará según su cuestionario.
+            </DialogDescription>
+          </DialogHeader>
+
+          {planSetup && (
+            <div className="space-y-6 py-2">
+              <div className="space-y-2">
+                <h3 className="text-base font-black text-white border-b border-white/10 pb-2">🍽️ Dieta</h3>
+                <Label className="text-gray-400 text-xs">Indicaciones para la dieta (opcional)</Label>
+                <div className="flex gap-2 items-start">
+                  <Textarea
+                    rows={3}
+                    placeholder='Ej: "4 comidas, sin lácteos, que cene ligero, unas 1900 kcal"'
+                    className="bg-black/50 border-[#2a2a2a] text-white text-sm flex-1"
+                    value={planSetup.dietNotes}
+                    onChange={(e) => setPlanSetup(p => ({ ...p, dietNotes: e.target.value }))}
+                  />
+                  <DictationButton onText={(t) => setPlanSetup(p => ({ ...p, dietNotes: (p.dietNotes ? p.dietNotes + ' ' : '') + t }))} />
+                </div>
+              </div>
+
+              <div className="space-y-3">
+                <div className="flex items-center justify-between gap-3 border-b border-white/10 pb-2">
+                  <h3 className="text-base font-black text-white">🏋️ Rutina</h3>
+                  <label className="flex items-center gap-2 text-xs text-gray-300 cursor-pointer select-none">
+                    <input type="checkbox" className="accent-violet-500 w-4 h-4" checked={planSetup.withRoutine} onChange={(e) => setPlanSetup(p => ({ ...p, withRoutine: e.target.checked }))} />
+                    Generar también la rutina
+                  </label>
+                </div>
+                {planSetup.withRoutine && (
+                  <>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div>
+                        <Label className="text-gray-400 text-xs">Días por semana</Label>
+                        <div className="grid grid-cols-5 gap-1.5 mt-1">
+                          {[2, 3, 4, 5, 6].map(n => (
+                            <button key={n} type="button" onClick={() => setPlanSetup(p => ({ ...p, days: n }))}
+                              className={`h-9 rounded-lg border text-sm font-semibold ${planSetup.days === n ? 'bg-violet-500/30 border-violet-400 text-white' : 'bg-white/5 border-white/10 text-gray-300'}`}>{n}</button>
+                          ))}
+                        </div>
+                      </div>
+                      <div>
+                        <Label className="text-gray-400 text-xs">Nivel</Label>
+                        <div className="grid grid-cols-3 gap-1.5 mt-1">
+                          {[['principiante', 'Inicial'], ['intermedio', 'Medio'], ['avanzado', 'Avanzado']].map(([v, l]) => (
+                            <button key={v} type="button" onClick={() => setPlanSetup(p => ({ ...p, level: v }))}
+                              className={`h-9 rounded-lg border text-xs font-semibold ${planSetup.level === v ? 'bg-violet-500/30 border-violet-400 text-white' : 'bg-white/5 border-white/10 text-gray-300'}`}>{l}</button>
+                          ))}
+                        </div>
+                      </div>
+                    </div>
+                    <Label className="text-gray-400 text-xs">Indicaciones para la rutina (opcional)</Label>
+                    <div className="flex gap-2 items-start">
+                      <Textarea
+                        rows={4}
+                        placeholder='Ej: "lunes pierna y glúteo, martes espalda y bíceps… aductor y abductor en biserie, nada de hip thrust"'
+                        className="bg-black/50 border-[#2a2a2a] text-white text-sm flex-1"
+                        value={planSetup.routineNotes}
+                        onChange={(e) => setPlanSetup(p => ({ ...p, routineNotes: e.target.value }))}
+                      />
+                      <DictationButton onText={(t) => setPlanSetup(p => ({ ...p, routineNotes: (p.routineNotes ? p.routineNotes + ' ' : '') + t }))} />
+                    </div>
+                  </>
+                )}
+              </div>
+
+              <div className="flex gap-3 pt-2">
+                <Button variant="outline" className="w-1/3 border-[#2a2a2a] text-white" onClick={() => setPlanSetup(null)}>Cancelar</Button>
+                <Button
+                  className="w-2/3 bg-gradient-to-r from-violet-600 to-cyan-600 font-bold"
+                  onClick={() => {
+                    const { request, ...opts } = planSetup
+                    setPlanSetup(null)
+                    handleGenerateDietFromRequest(request, opts)
+                  }}
+                >
+                  <Sparkles className="w-4 h-4 mr-2" />
+                  {planSetup.withRoutine ? 'Generar dieta y rutina' : 'Generar dieta'}
+                </Button>
+              </div>
+            </div>
+          )}
+        </DialogContent>
+      </Dialog>
+
       {/* Diet Validation Modal */}
       <Dialog open={dietDraft !== null} onOpenChange={(val) => { if (!val) { setDietDraft(null); setRoutineDraft(null); setDraftCorrectionHistory([]); setDraftCorrection('') } }}>
         <DialogContent className="bg-[#1a1a1a] border-violet-500/20 text-white max-w-4xl max-h-[90vh] overflow-y-auto grid-cols-[minmax(0,1fr)]">
@@ -3073,7 +3212,7 @@ export default function AdminDashboard({ user, profile, setProfile, onLogout }) 
                     <p className="text-sm text-red-300">No se pudo generar la rutina: {routineDraft.error}</p>
                     <Button size="sm" variant="outline" className="shrink-0" onClick={() => {
                       const req = (dietRequests || []).find(r => r.id === dietDraft.requestId) || { member_id: dietDraft.memberId, responses: dietDraft.responses }
-                      generateRoutineForRequest(req)
+                      generateRoutineForRequest(req, lastPlanOptions || {})
                     }}>Reintentar</Button>
                   </div>
                 )}
