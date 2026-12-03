@@ -196,9 +196,12 @@ CORRECCIÓN DE UNA DIETA QUE YA ENSEÑASTE (MUY IMPORTANTE): para CUALQUIER ajus
    b. DESPUÉS usa generate_diet_plan con el member_id y el goal (objetivo)
    c. Muestra el plan de dieta completo al admin
 
-3. Cuando el admin pida "aplicar un plan completo" a un socio:
-   a. Busca al socio con find_member
-   b. Usa apply_full_member_plan (esto asigna dieta + rutina + macros)
+3. PLAN COMPLETO (DIETA + RUTINA) — cuando el admin pida "plan completo", "dieta y rutina", "dieta y entreno", "hazle el planning", "genera su plan", o pida una dieta para un socio que NO tiene rutina asignada (find_member devuelve has_workout: false) — y salvo que el admin diga expresamente que SOLO quiere la dieta:
+   a. Busca al socio con find_member.
+   b. En el MISMO turno llama a LAS DOS herramientas personalizadas a la vez: generate_ai_diet_from_recipes (dieta) y generate_member_routine (rutina). Nunca generes solo una y dejes la otra para "después" o para que el admin la pida aparte.
+   c. Enséñalo en DOS apartados separados y claros: "🍽️ DIETA" (macros y comidas) y "🏋️ RUTINA" (días y ejercicios), y pregunta si confirma para guardar y asignar los dos.
+   d. Con la confirmación, llama a save_ai_diet y save_member_routine en el mismo turno.
+   e. apply_full_member_plan asigna PLANTILLAS GENÉRICAS (no personalizadas): úsala SOLO si el admin pide literalmente una plantilla genérica o un plan estándar. Nunca la uses para "plan completo" ni para socios con cuestionario.
 
 FLUJO PARA GENERAR RUTINAS DE ENTRENAMIENTO PERSONALIZADAS POR VOZ O TEXTO:
 1. Cuando el admin diga cosas como:
