@@ -478,11 +478,13 @@ function OnboardingCard({ request, onRefresh, defaultExpanded = false }) {
             </div>
             <Button disabled={generating || busy} onClick={handleGenerate} className="w-full bg-gradient-to-r from-violet-600 to-cyan-600 text-white font-bold rounded-xl">
               {generating
-                ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Generando... (puede tardar un par de minutos)</>
+                ? <><Loader2 className="w-4 h-4 mr-2 animate-spin" /> Generando…</>
                 : hasDraft
                   ? <><RefreshCw className="w-4 h-4 mr-2" /> Volver a generar{setup.withRoutine ? ' dieta y rutina' : ' la dieta'}</>
                   : <><Sparkles className="w-4 h-4 mr-2" /> Generar{setup.withRoutine ? ' dieta y rutina' : ' dieta'}</>}
             </Button>
+            {/* El aviso va fuera del botón: dentro se cortaba en pantallas de móvil. */}
+            {generating && <p className="text-[11px] text-gray-500 text-center">Puede tardar un par de minutos.</p>}
           </div>
 
           {diet && !generatingDiet && (
