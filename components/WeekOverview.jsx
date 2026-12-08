@@ -136,7 +136,7 @@ export function WeekOverview({ memberId, workoutId, stepsGoal = 8000, memberName
           </p>
           <div className="flex items-center gap-2">
             <p className="text-[11px] text-gray-500">
-              {trainedCount}/{plannedCount || 0} entrenos · {mealsTotal} comidas · {stepsDaysOk} días de pasos
+              {trainedCount}/{plannedCount || 0} entrenos · {mealsTotal} {mealsTotal === 1 ? 'comida' : 'comidas'} · {stepsDaysOk} {stepsDaysOk === 1 ? 'día' : 'días'} de pasos
             </p>
             {showShare && (
               <Button size="sm" variant="ghost" onClick={openShare} className="h-7 px-2 rounded-lg text-violet-300 hover:text-violet-200 hover:bg-violet-500/10" title="Compartir mi semana">
