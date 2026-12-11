@@ -4,6 +4,7 @@ import * as Sentry from '@sentry/nextjs'
 import { createClient } from '@supabase/supabase-js'
 import { waitUntil } from '@vercel/functions'
 import { TOOLS_DEFINITIONS, executeTool, generateExecutionPlan } from '@/lib/adminAssistantTools'
+import { resolveDietForSave, findExactDiet } from '@/lib/dietSaveData'
 import { checkRateLimit, getIdentifier } from '@/lib/rateLimit'
 
 // El flujo puede encadenar hasta 3 llamadas a Claude (15-30s+), y algunas
@@ -367,6 +368,26 @@ const READ_ONLY_TOOLS = [
   'list_member_notes', 'list_admin_preferences'
 ]
 
+// save_ai_diet: lo que se guarda tiene que ser EXACTAMENTE la dieta que vio
+// el admin. Cuando confirma en un mensaje posterior, el modelo solo tiene el
+// texto de la dieta en el contexto interno y rearma diet_data a mano: a veces
+// con otras claves («content» en vez de «fullDietContent», lo que hacía
+// fallar el guardado con «No hay datos de dieta») y siempre tecleando de
+// nuevo la dieta entera, con el riesgo de perder líneas. Aquí se sustituye lo
+// que mandó por la dieta exacta de ese socio (la que devolvió una herramienta
+// en este turno o la que el cliente tiene en pantalla) antes de enseñar el
+// plan de confirmación. Devuelve false si no hay ninguna dieta que guardar.
+function attachExactDiet(call, { toolResults, lastDietContext }) {
+  let args
+  try { args = JSON.parse(call.function.arguments || '{}') } catch { return false }
+  const exact = findExactDiet({ memberId: args.member_id, toolResults, lastDietContext })
+  const resolved = resolveDietForSave(args.diet_data, exact)
+  if (!resolved) return false
+  args.diet_data = resolved
+  call.function.arguments = JSON.stringify(args)
+  return true
+}
+
 // Llamada normal al asistente: puede encadenar hasta 3 llamadas a Claude
 // (interpretar → ejecutar tools de lectura → interpretar resultados). Puede
 // tardar bastante, por eso corre como job en segundo plano (ver POST).
@@ -427,7 +448,7 @@ Si el mensaje real de abajo pide un ajuste puntual sobre ESTA MISMA rutina de ES
     contextBlocks.push(`Última dieta generada/ajustada en esta conversación para el socio "${lastDietContext.member_name || 'sin nombre'}" (member_id: ${lastDietContext.member_id || 'desconocido'}), macros actuales ${lastDietContext.macros?.calories ?? '?'} kcal | P:${lastDietContext.macros?.protein_g ?? '?'}g | HC:${lastDietContext.macros?.carbs_g ?? '?'}g | G:${lastDietContext.macros?.fat_g ?? '?'}g:
 ${lastDietContext.fullDietContent}
 
-Si el mensaje real de abajo pide un ajuste puntual sobre ESTA MISMA dieta de ESTE MISMO socio, usa EXACTAMENTE este texto como current_diet_content (y esos macros como current_calories/protein_g/carbs_g/fat_g) al llamar a refine_ai_diet — no llames a generate_ai_diet_from_recipes para ese caso. Si el mensaje real pide otra cosa (otro socio, una dieta nueva, cambios tan amplios que no tiene sentido editar esta), ignora este bloque y actúa según las reglas normales.`)
+Si el mensaje real de abajo pide un ajuste puntual sobre ESTA MISMA dieta de ESTE MISMO socio, usa EXACTAMENTE este texto como current_diet_content (y esos macros como current_calories/protein_g/carbs_g/fat_g) al llamar a refine_ai_diet — no llames a generate_ai_diet_from_recipes para ese caso. Si el mensaje real pide GUARDAR o ASIGNAR esta misma dieta tal cual ("asígnala", "guárdala", "dale", "confirmar"...), llama a save_ai_diet con ese member_id y diet_data = {"from_context": true}: NO vuelvas a escribir el texto de la dieta, el sistema adjunta este contenido exacto. Si el mensaje real pide otra cosa (otro socio, una dieta nueva, cambios tan amplios que no tiene sentido editar esta), ignora este bloque y actúa según las reglas normales.`)
   }
 
   if (contextBlocks.length > 0) {
@@ -509,7 +530,7 @@ ${convo[lastIdx].content}`
     }
 
     const autoExecute = calls.filter(c => READ_ONLY_TOOLS.includes(c.function.name))
-    const needsConfirmation = calls.filter(c => !READ_ONLY_TOOLS.includes(c.function.name))
+    let needsConfirmation = calls.filter(c => !READ_ONLY_TOOLS.includes(c.function.name))
 
     // Ejecutar automáticamente las herramientas de solo lectura, aunque
     // vengan mezcladas con acciones que necesitan confirmación — así el
@@ -523,6 +544,25 @@ ${convo[lastIdx].content}`
         toolResults[call.id] = { success: false, error: err.message }
       }
     }
+
+    // Guardar una dieta: se adjunta la dieta exacta (ver attachExactDiet). Si
+    // no hay ninguna que guardar, no se le enseña al admin un plan que va a
+    // fallar al confirmarlo: se le devuelve el error al modelo para que cargue
+    // la dieta (get_member_diet) o le diga al admin qué falta.
+    const rejected = []
+    for (const call of needsConfirmation) {
+      if (call.function.name !== 'save_ai_diet') continue
+      if (!attachExactDiet(call, { toolResults, lastDietContext })) {
+        toolResults[call.id] = {
+          success: false,
+          // «error» puede acabar en pantalla (fallbackMessage): va escrito para el admin.
+          error: 'No tengo ninguna dieta lista para guardar para ese socio en esta conversación. Pídeme primero la dieta o el ajuste y, cuando la veas en pantalla, dime que la asigne.',
+          siguiente_paso: 'Si el admin quiere asignar o ajustar la dieta que el socio YA tiene, llama a get_member_diet con su member_id; si quiere una nueva, genérala. Enséñasela y, solo cuando confirme, llama a save_ai_diet.'
+        }
+        rejected.push(call)
+      }
+    }
+    if (rejected.length > 0) needsConfirmation = needsConfirmation.filter(c => !rejected.includes(c))
 
     // Hay acciones que escriben datos: se devuelven para que el admin
     // confirme, sin seguir encadenando llamadas al modelo.
@@ -541,7 +581,7 @@ ${convo[lastIdx].content}`
     // la siguiente ronda (tools siempre disponibles, para que pueda seguir
     // actuando con lo que acaba de averiguar en vez de quedarse sin nada
     // más que decir).
-    const toolResultBlocks = autoExecute.map(call => ({
+    const toolResultBlocks = [...autoExecute, ...rejected].map(call => ({
       type: 'tool_result',
       tool_use_id: call.id,
       content: JSON.stringify(toolResults[call.id])
