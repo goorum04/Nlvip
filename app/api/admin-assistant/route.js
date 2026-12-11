@@ -388,6 +388,33 @@ function attachExactDiet(call, { toolResults, lastDietContext }) {
   return true
 }
 
+// save_member_routine: el mismo fallo, en rutinas. A veces el modelo manda
+// solo el member_id (sin routine_data) y el guardado fallaba con «No hay
+// datos de rutina para guardar» después de que el admin confirmara. Si falta
+// la rutina, se adjunta la exacta de ese socio: la que devolvió una
+// herramienta en este turno o la última que el cliente tiene en pantalla. Si
+// el modelo ya manda una rutina válida, se respeta. Devuelve false si no hay
+// ninguna rutina que guardar.
+function attachExactRoutine(call, { toolResults, lastRoutineContext }) {
+  let args
+  try { args = JSON.parse(call.function.arguments || '{}') } catch { return false }
+  const hasDays = (r) => !!r && Array.isArray(r.days) && r.days.length > 0
+  const sent = args.routine_data?.routine_data || args.routine_data
+  if (hasDays(sent)) return true
+  const sameMember = (id) => !id || !args.member_id || id === args.member_id
+  const fromTurn = Object.values(toolResults || {})
+    .filter(r => r && r.routine_generated && hasDays(r.routine_data) && sameMember(r.member_id))
+    .map(r => r.routine_data)
+  let exact = fromTurn.length > 0 ? fromTurn[fromTurn.length - 1] : null
+  if (!exact && lastRoutineContext && hasDays(lastRoutineContext.routine_data) && sameMember(lastRoutineContext.member_id)) {
+    exact = lastRoutineContext.routine_data
+  }
+  if (!exact) return false
+  args.routine_data = exact
+  call.function.arguments = JSON.stringify(args)
+  return true
+}
+
 // Llamada normal al asistente: puede encadenar hasta 3 llamadas a Claude
 // (interpretar → ejecutar tools de lectura → interpretar resultados). Puede
 // tardar bastante, por eso corre como job en segundo plano (ver POST).
@@ -441,7 +468,7 @@ async function runAssistantChat({ anthropic, messages, adminToken, adminPreferen
     contextBlocks.push(`Última rutina generada/editada en esta conversación para el socio "${lastRoutineContext.member_name || 'sin nombre'}" (member_id: ${lastRoutineContext.member_id || 'desconocido'}):
 ${JSON.stringify(lastRoutineContext.routine_data)}
 
-Si el mensaje real de abajo pide un ajuste puntual sobre ESTA MISMA rutina de ESTE MISMO socio, usa EXACTAMENTE este JSON como routine_data al llamar a swap_routine_exercise / remove_routine_exercise / add_routine_exercise / modify_routine_exercise / modify_routine_day — no llames a generate_member_routine para ese caso. Si el mensaje real pide otra cosa (otro socio, una rutina nueva, cambios tan amplios que no tiene sentido editar esta), ignora este bloque y actúa según las reglas normales.`)
+Si el mensaje real de abajo pide un ajuste puntual sobre ESTA MISMA rutina de ESTE MISMO socio, usa EXACTAMENTE este JSON como routine_data al llamar a swap_routine_exercise / remove_routine_exercise / add_routine_exercise / modify_routine_exercise / modify_routine_day — no llames a generate_member_routine para ese caso. Si el mensaje real pide GUARDAR o ASIGNAR esta misma rutina tal cual ("asígnala", "guárdala", "dale", "confirmar"...), llama a save_member_routine con ese member_id y routine_data = {} (vacío): NO vuelvas a escribir el JSON, el sistema adjunta esta rutina exacta. Si el mensaje real pide otra cosa (otro socio, una rutina nueva, cambios tan amplios que no tiene sentido editar esta), ignora este bloque y actúa según las reglas normales.`)
   }
 
   if (canInjectContext && lastDietContext?.fullDietContent && typeof lastDietContext.fullDietContent === 'string') {
@@ -545,19 +572,27 @@ ${convo[lastIdx].content}`
       }
     }
 
-    // Guardar una dieta: se adjunta la dieta exacta (ver attachExactDiet). Si
-    // no hay ninguna que guardar, no se le enseña al admin un plan que va a
-    // fallar al confirmarlo: se le devuelve el error al modelo para que cargue
-    // la dieta (get_member_diet) o le diga al admin qué falta.
+    // Guardar una dieta o una rutina: se adjunta la exacta (ver attachExactDiet
+    // y attachExactRoutine). Si no hay ninguna que guardar, no se le enseña al
+    // admin un plan que va a fallar al confirmarlo: se le devuelve el error al
+    // modelo para que la cargue (get_member_diet / get_member_routine) o le
+    // diga al admin qué falta.
     const rejected = []
     for (const call of needsConfirmation) {
-      if (call.function.name !== 'save_ai_diet') continue
-      if (!attachExactDiet(call, { toolResults, lastDietContext })) {
+      const name = call.function.name
+      if (name === 'save_ai_diet' && !attachExactDiet(call, { toolResults, lastDietContext })) {
         toolResults[call.id] = {
           success: false,
           // «error» puede acabar en pantalla (fallbackMessage): va escrito para el admin.
           error: 'No tengo ninguna dieta lista para guardar para ese socio en esta conversación. Pídeme primero la dieta o el ajuste y, cuando la veas en pantalla, dime que la asigne.',
           siguiente_paso: 'Si el admin quiere asignar o ajustar la dieta que el socio YA tiene, llama a get_member_diet con su member_id; si quiere una nueva, genérala. Enséñasela y, solo cuando confirme, llama a save_ai_diet.'
+        }
+        rejected.push(call)
+      } else if (name === 'save_member_routine' && !attachExactRoutine(call, { toolResults, lastRoutineContext })) {
+        toolResults[call.id] = {
+          success: false,
+          error: 'No tengo ninguna rutina lista para guardar para ese socio en esta conversación. Pídeme primero la rutina o el cambio y, cuando la veas en pantalla, dime que la asigne.',
+          siguiente_paso: 'Si el admin quiere asignar o editar la rutina que el socio YA tiene, llama a get_member_routine con su member_id; si quiere una nueva, genérala con generate_member_routine. Enséñasela y, solo cuando confirme, llama a save_member_routine.'
         }
         rejected.push(call)
       }
