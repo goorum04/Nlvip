@@ -14,7 +14,7 @@ import {
   Coffee, Sun, Moon, Apple, ChefHat, LoaderCircle as Loader2, ImagePlus, X, Camera as CameraIcon, Sparkles, WandSparkles as Wand2
 } from 'lucide-react'
 import { useToast } from '@/hooks/use-toast'
-import { getApiUrl } from '@/lib/utils'
+import { authFetch } from '@/lib/utils'
 
 // Iconos por categoría
 const categoryIcons = {
@@ -252,7 +252,7 @@ function AIRecipeGeneratorModal({ isOpen, onClose, onRecipeGenerated }) {
     setError(null)
 
     try {
-      const response = await fetch(getApiUrl() + '/api/generate-recipe', {
+      const response = await authFetch('/api/generate-recipe', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ imageBase64 })

@@ -1,5 +1,7 @@
 import { NextResponse } from 'next/server'
 import OpenAI from 'openai'
+import { checkRateLimit, getIdentifier } from '@/lib/rateLimit'
+import { readOptionalSession } from '@/lib/optionalSession'
 
 function getOpenAIClient() {
   // Leer la API key en cada request para asegurar que esté disponible
@@ -41,6 +43,17 @@ async function searchRecipeImage(recipeName) {
 
 export async function POST(request) {
   try {
+    // Receta desde una foto: es una herramienta del panel (admin y entrenadores).
+    const session = await readOptionalSession(request)
+    if (session.error) return NextResponse.json({ error: session.error }, { status: session.status })
+    if (session.user && !['admin', 'trainer'].includes(session.role)) {
+      return NextResponse.json({ error: 'Sin permisos' }, { status: 403 })
+    }
+    const limit = await checkRateLimit(getIdentifier(request), 10, 60_000)
+    if (!limit.success) {
+      return NextResponse.json({ error: 'Demasiadas peticiones. Espera un minuto.' }, { status: 429 })
+    }
+
     // Obtener la API key en el momento de la request
     const apiKey = process.env.OPENAI_API_KEY
     

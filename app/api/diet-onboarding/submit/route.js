@@ -1,6 +1,6 @@
 import { createClient } from '@supabase/supabase-js'
 import { NextResponse } from 'next/server'
-import { canManageMember, NOT_YOUR_MEMBER } from '@/lib/staffAccess'
+import { canManageMember, getAssignedTrainer, NOT_YOUR_MEMBER } from '@/lib/staffAccess'
 import { sendNativePush } from '@/lib/push'
 import { sendPushToUser } from '@/lib/webpush'
 
@@ -141,7 +141,7 @@ export async function POST(req) {
       // Cuentas reales de admin — excluye las de prueba (@nlvipnutrition.internal,
       // usadas para QA). Ver checkin/submit/route.js para el bug real que
       // motivó este filtro (notificaba solo a la cuenta de pruebas).
-      const { data: adminProfiles } = await supabaseAdmin
+      const { data: realAdmins } = await supabaseAdmin
         .from('profiles')
         .select('id')
         .eq('role', 'admin')
@@ -153,7 +153,12 @@ export async function POST(req) {
         .select('requested_by')
         .eq('id', requestId)
         .single()
-      const trainerId = requestData?.requested_by
+
+      // Si el socio es de un entrenador (no del admin), el aviso es solo para
+      // su entrenador: al admin del gimnasio no le llegan los socios de otros.
+      const assigned = await getAssignedTrainer(supabaseAdmin, memberId)
+      const adminProfiles = assigned.isTrainerAccount ? [] : (realAdmins || [])
+      const trainerId = assigned.isTrainerAccount ? assigned.trainerId : requestData?.requested_by
 
       const adminPayload = {
         title: '📋 Cuestionario completado',

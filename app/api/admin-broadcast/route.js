@@ -3,6 +3,7 @@ import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import { sendNativePush } from '@/lib/push'
 import { sendPushToUser } from '@/lib/webpush'
+import { isSecondaryAccount } from '@/lib/staffAccess'
 
 function getSupabase() {
   return createClient(
@@ -31,8 +32,13 @@ export async function POST(req) {
     if (!token) return NextResponse.json({ error: 'No autorizado' }, { status: 401 })
     const { data: { user }, error: authError } = await supabase.auth.getUser(token)
     if (authError || !user) return NextResponse.json({ error: 'Token inválido' }, { status: 401 })
-    const { data: caller } = await supabase.from('profiles').select('role').eq('id', user.id).maybeSingle()
+    const { data: caller } = await supabase.from('profiles').select('role, email').eq('id', user.id).maybeSingle()
     if (!caller || caller.role !== 'admin') return NextResponse.json({ error: 'Solo administradores' }, { status: 403 })
+    // El aviso llega al móvil de TODOS los socios del gimnasio: solo lo manda
+    // el admin principal, no una cuenta de admin secundaria o de prueba.
+    if (isSecondaryAccount(caller.email)) {
+      return NextResponse.json({ error: 'El aviso a todos los socios solo lo puede enviar el administrador principal.' }, { status: 403 })
+    }
 
     const parsed = schema.safeParse(await req.json())
     if (!parsed.success) return NextResponse.json({ error: parsed.error.errors[0].message }, { status: 400 })

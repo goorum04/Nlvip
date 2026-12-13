@@ -7,6 +7,7 @@ import { adaptExistingDiet } from '@/lib/dietGeneration'
 import { compareProgressPhotos } from '@/lib/photoAnalysis'
 import { generateRoutineForMember, GOAL_FROM_ONBOARDING } from '@/lib/routineGeneration'
 import { gatherStepsCompliance } from '@/lib/activityContext'
+import { getAssignedTrainer } from '@/lib/staffAccess'
 
 // Analiza fotos + adapta dieta (con su propio análisis de fotos) + genera
 // rutina (con su propio análisis de fotos) en paralelo — varias llamadas de
@@ -420,13 +421,15 @@ export async function POST(req) {
       // usadas para QA). Bug real verificado en producción: con .limit(1) sin
       // este filtro, la revisión de Pau Mitjana y la de Elsa Leticia Díaz
       // Pereira notificaron solo a la cuenta de pruebas, y Nacho no se enteró.
-      const { data: adminProfiles } = await supabase
+      const { data: realAdmins } = await supabase
         .from('profiles').select('id').eq('role', 'admin')
         .not('email', 'like', '%@nlvipnutrition.internal')
 
-      const { data: trainerLink } = await supabase
-        .from('trainer_members').select('trainer_id').eq('member_id', memberId).maybeSingle()
-      const trainerId = trainerLink?.trainer_id || null
+      // Si el socio es de un entrenador (no del admin), el aviso es solo para
+      // su entrenador: al admin del gimnasio no le llegan los socios de otros.
+      const assigned = await getAssignedTrainer(supabase, memberId)
+      const trainerId = assigned.trainerId
+      const adminProfiles = assigned.isTrainerAccount ? [] : (realAdmins || [])
 
       const payload = {
         title: '📈 Nueva revisión recibida',

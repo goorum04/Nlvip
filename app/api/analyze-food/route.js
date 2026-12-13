@@ -3,6 +3,7 @@ import OpenAI from 'openai'
 import * as Sentry from '@sentry/nextjs'
 import { z } from 'zod'
 import { checkRateLimit, getIdentifier } from '@/lib/rateLimit'
+import { readOptionalSession } from '@/lib/optionalSession'
 
 const schema = z.object({
   imageBase64: z.string().max(5_000_000, 'Imagen demasiado grande (máx 5MB en base64)').optional().nullable(),
@@ -12,6 +13,9 @@ const schema = z.object({
 export async function POST(request) {
   const openai = new OpenAI({ apiKey: process.env.OPENAI_API_KEY })
   try {
+    const session = await readOptionalSession(request)
+    if (session.error) return NextResponse.json({ error: session.error }, { status: session.status })
+
     const identifier = getIdentifier(request)
     const { success: limitOk } = await checkRateLimit(identifier, 30, 60_000)
     if (!limitOk) {
