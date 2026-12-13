@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { checkRateLimit, getIdentifier } from '@/lib/rateLimit'
 import { refineDietDraft } from '@/lib/dietGeneration'
 import { classifyAndStoreCorrection } from '@/lib/correctionMemory'
+import { canManageMember, NOT_YOUR_MEMBER } from '@/lib/staffAccess'
 
 // refineDietDraft ahora también analiza por visión las fotos de progreso más
 // recientes del socio — una llamada extra que no existía antes.
@@ -74,6 +75,10 @@ export async function POST(req) {
     }
     const { originalDraft, correction, macros, memberId } = parsed.data
 
+    if (memberId && !(await canManageMember(supabase, { callerId: caller.id, callerRole: callerProfile.role, memberId }))) {
+      return NextResponse.json({ error: NOT_YOUR_MEMBER }, { status: 403 })
+    }
+
     const { content, macros: updatedMacros, changeSummary, explanation } = await refineDietDraft({
       currentContent: originalDraft,
       currentMacros: macros || {},
@@ -82,7 +87,7 @@ export async function POST(req) {
       memberId: memberId || null,
     })
 
-    const memoryUpdate = await classifyAndStoreCorrection({ correction, supabase, memberId: memberId || null, createdBy: caller.id })
+    const memoryUpdate = await classifyAndStoreCorrection({ correction, supabase, memberId: memberId || null, createdBy: caller.id, callerRole: callerProfile.role })
 
     return NextResponse.json({
       success: true,

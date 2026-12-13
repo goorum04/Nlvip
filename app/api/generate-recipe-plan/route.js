@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js'
 import { NextResponse } from 'next/server'
+import { canManageMember, canUseDietTemplate, NOT_YOUR_MEMBER } from '@/lib/staffAccess'
 import OpenAI from 'openai'
 
 function getOpenAIClient() {
@@ -400,6 +401,14 @@ export async function POST(req) {
 
     if (!memberId || !dietId) {
       return NextResponse.json({ error: 'Faltan datos (memberId, dietId)' }, { status: 400 })
+    }
+
+    const access = { callerId: user.id, callerRole: callerProfile.role }
+    if (!(await canManageMember(supabase, { ...access, memberId }))) {
+      return NextResponse.json({ error: NOT_YOUR_MEMBER }, { status: 403 })
+    }
+    if (!(await canUseDietTemplate(supabase, { ...access, dietTemplateId: dietId }))) {
+      return NextResponse.json({ error: 'Esta dieta no es tuya ni de uno de tus socios' }, { status: 403 })
     }
 
     if (!SPOONACULAR_KEY) {

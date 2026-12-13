@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js'
 import { NextResponse } from 'next/server'
+import { canUseDietTemplate } from '@/lib/staffAccess'
 import { z } from 'zod'
 import Anthropic from '@anthropic-ai/sdk'
 
@@ -120,6 +121,8 @@ export async function POST(req) {
     if (!isStaff) {
       const { data: assigned } = await supabase.from('member_diets').select('id').eq('member_id', user.id).eq('diet_template_id', dietTemplateId).maybeSingle()
       if (!assigned) return NextResponse.json({ error: 'Esta dieta no es tuya' }, { status: 403 })
+    } else if (!(await canUseDietTemplate(supabase, { callerId: user.id, callerRole: caller.role, dietTemplateId }))) {
+      return NextResponse.json({ error: 'Esta dieta no es tuya ni de uno de tus socios' }, { status: 403 })
     }
 
     if (diet.shopping_list && !(force && isStaff)) {

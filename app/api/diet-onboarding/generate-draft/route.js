@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { waitUntil } from '@vercel/functions'
 import { checkRateLimit, getIdentifier } from '@/lib/rateLimit'
 import { generateNLEliteDiet } from '@/lib/dietGeneration'
+import { canManageMember, NOT_YOUR_MEMBER } from '@/lib/staffAccess'
 
 // Puede tardar bastante (llamada a Claude generando un menú completo, más el
 // análisis de fotos de progreso). Con 60s el job podía quedarse colgado en
@@ -84,6 +85,10 @@ export async function POST(req) {
     }
     const { memberId, responses: rawResponses, background = false, extraNotes = '' } = parsed.data
     const responses = rawResponses || {}
+
+    if (!(await canManageMember(supabase, { callerId: caller.id, callerRole: callerProfile.role, memberId }))) {
+      return NextResponse.json({ error: NOT_YOUR_MEMBER }, { status: 403 })
+    }
 
     // Extraer valores del cuestionario de onboarding para pasarlos como overrides
     const weightFromForm = parseFloat(responses['Medida - Peso']) || undefined

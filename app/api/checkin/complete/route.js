@@ -6,6 +6,7 @@ import { sendPushToUser } from '@/lib/webpush'
 import { persistRoutine } from '@/lib/routinePersistence'
 import { generateTrainerMessage, resolveTrainerName } from '@/lib/trainerVoice'
 import { getOtherPeopleNames, scrubNames } from '@/lib/memberNameGuard'
+import { canManageMember, NOT_YOUR_MEMBER } from '@/lib/staffAccess'
 
 function getSupabase() {
   return createClient(
@@ -48,6 +49,9 @@ export async function POST(req) {
     const { data: checkin, error: fetchError } = await supabase
       .from('member_checkins').select('*').eq('id', checkinId).single()
     if (fetchError || !checkin) return NextResponse.json({ error: 'Revisión no encontrada' }, { status: 404 })
+    if (!(await canManageMember(supabase, { callerId: user.id, callerRole: callerProfile.role, memberId: checkin.member_id }))) {
+      return NextResponse.json({ error: NOT_YOUR_MEMBER }, { status: 403 })
+    }
     if (!['draft_ready', 'approved'].includes(checkin.status)) {
       return NextResponse.json({ error: 'Esta revisión no está lista para aprobar' }, { status: 400 })
     }

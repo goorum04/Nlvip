@@ -2,6 +2,7 @@ import { createClient } from '@supabase/supabase-js'
 import { NextResponse } from 'next/server'
 import { sendPushToUser } from '@/lib/webpush'
 import { sendNativePush } from '@/lib/push'
+import { canManageMember, NOT_YOUR_MEMBER } from '@/lib/staffAccess'
 
 function getSupabase() {
   return createClient(
@@ -40,6 +41,10 @@ export async function POST(req) {
     const { targetUserId, title, body, url } = await req.json()
     if (!targetUserId || !title || !body) {
       return NextResponse.json({ error: 'targetUserId, title y body son requeridos' }, { status: 400 })
+    }
+
+    if (!(await canManageMember(supabaseAdmin, { callerId: user.id, callerRole: profile.role, memberId: targetUserId }))) {
+      return NextResponse.json({ error: NOT_YOUR_MEMBER }, { status: 403 })
     }
 
     await sendPushToUser(supabaseAdmin, targetUserId, {

@@ -4,6 +4,7 @@ import { createClient } from '@supabase/supabase-js'
 import { z } from 'zod'
 import { checkRateLimit, getIdentifier } from '@/lib/rateLimit'
 import { generateRoutineForMember } from '@/lib/routineGeneration'
+import { canManageMember, NOT_YOUR_MEMBER } from '@/lib/staffAccess'
 
 // Generar una rutina encadena varias llamadas a la IA (1-2 min).
 export const maxDuration = 300
@@ -62,6 +63,9 @@ export async function POST(request) {
     }
     if (trainer_id && callerRole !== 'admin' && trainer_id !== caller.id) {
       return NextResponse.json({ error: 'No puedes asignar rutinas a otro entrenador' }, { status: 403 })
+    }
+    if (member_id && !(await canManageMember(supabase, { callerId: caller.id, callerRole, memberId: member_id }))) {
+      return NextResponse.json({ error: NOT_YOUR_MEMBER }, { status: 403 })
     }
 
     const { routine, replaced, rationale, volumeWarnings } = await generateRoutineForMember({

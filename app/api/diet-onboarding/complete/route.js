@@ -2,6 +2,7 @@ import { createClient } from '@supabase/supabase-js'
 import { NextResponse } from 'next/server'
 import { sendNativePush } from '@/lib/push'
 import { sendPushToUser } from '@/lib/webpush'
+import { canManageMember, NOT_YOUR_MEMBER } from '@/lib/staffAccess'
 
 function getSupabase() {
   return createClient(
@@ -39,6 +40,21 @@ export async function POST(req) {
 
     if (!requestId || !memberId || !macros || !fullDietContent) {
       return NextResponse.json({ error: 'Datos incompletos para completar asignación' }, { status: 400 })
+    }
+
+    if (!(await canManageMember(supabase, { callerId: user.id, callerRole: callerProfile.role, memberId }))) {
+      return NextResponse.json({ error: NOT_YOUR_MEMBER }, { status: 403 })
+    }
+
+    // El cuestionario que se da por completado tiene que ser de ese socio.
+    const { data: ownRequest } = await supabase
+      .from('diet_onboarding_requests')
+      .select('id')
+      .eq('id', requestId)
+      .eq('member_id', memberId)
+      .maybeSingle()
+    if (!ownRequest) {
+      return NextResponse.json({ error: 'Ese cuestionario no es de este socio' }, { status: 404 })
     }
 
     // 1. Get member profile for diet name
@@ -79,7 +95,9 @@ export async function POST(req) {
       p_carbs_g: macros.carbs_g,
       p_fat_g: macros.fat_g,
       p_content: fullDietContent,
-      p_admin_id: adminProfile?.id,
+      // Si la asigna un entrenador, la dieta es suya (así puede seguir
+      // editándola); si la asigna el admin, del admin del gimnasio.
+      p_admin_id: callerProfile.role === 'trainer' ? user.id : adminProfile?.id,
       p_responses: responses
     })
 

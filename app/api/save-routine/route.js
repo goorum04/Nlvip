@@ -4,6 +4,7 @@ import { createClient } from '@supabase/supabase-js'
 import { z } from 'zod'
 import { checkRateLimit, getIdentifier } from '@/lib/rateLimit'
 import { persistRoutine } from '@/lib/routinePersistence'
+import { canManageMember, NOT_YOUR_MEMBER } from '@/lib/staffAccess'
 import { getLatestOnboardingResponses, onboardingHealthText } from '@/lib/onboardingResponses'
 import {
   detectInjuries,
@@ -79,6 +80,9 @@ export async function POST(request) {
     }
     if (trainer_id && callerRole !== 'admin' && trainer_id !== caller.id) {
       return NextResponse.json({ error: 'No puedes asignar rutinas a otro entrenador' }, { status: 403 })
+    }
+    if (member_id && !(await canManageMember(supabase, { callerId: caller.id, callerRole, memberId: member_id }))) {
+      return NextResponse.json({ error: NOT_YOUR_MEMBER }, { status: 403 })
     }
 
     const { data: catalog, error: catalogError } = await supabase

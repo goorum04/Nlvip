@@ -679,8 +679,11 @@ export async function POST(request) {
       .eq('id', user.id)
       .single()
 
-    if (!profile || !['admin', 'trainer'].includes(profile.role)) {
-      return NextResponse.json({ error: 'Permisos insuficientes' }, { status: 403 })
+    // Solo el admin: el asistente busca y modifica a cualquier socio del
+    // gimnasio, y un entrenador solo puede tocar a los suyos (el panel de
+    // entrenador no lo usa).
+    if (!profile || profile.role !== 'admin') {
+      return NextResponse.json({ error: 'El asistente es solo para el administrador' }, { status: 403 })
     }
 
     // 3. Registrar el job (para trazabilidad / consulta) y procesar.

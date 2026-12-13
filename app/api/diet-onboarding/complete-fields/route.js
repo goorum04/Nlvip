@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js'
 import { NextResponse } from 'next/server'
+import { canManageMember, NOT_YOUR_MEMBER } from '@/lib/staffAccess'
 
 function getSupabase() {
   return createClient(
@@ -32,6 +33,9 @@ export async function POST(req) {
       const { data: profile } = await supabaseAdmin.from('profiles').select('role').eq('id', user.id).single()
       if (profile?.role !== 'admin' && profile?.role !== 'trainer') {
         return NextResponse.json({ error: 'Acceso denegado' }, { status: 403 })
+      }
+      if (!(await canManageMember(supabaseAdmin, { callerId: user.id, callerRole: profile.role, memberId }))) {
+        return NextResponse.json({ error: NOT_YOUR_MEMBER }, { status: 403 })
       }
     }
 

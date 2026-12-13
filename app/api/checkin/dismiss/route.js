@@ -2,6 +2,7 @@ import { createClient } from '@supabase/supabase-js'
 import { NextResponse } from 'next/server'
 import { z } from 'zod'
 import { classifyAndStoreCorrection } from '@/lib/correctionMemory'
+import { canManageMember, NOT_YOUR_MEMBER } from '@/lib/staffAccess'
 
 function getSupabase() {
   return createClient(
@@ -42,6 +43,9 @@ export async function POST(req) {
     const { data: checkin } = await supabase
       .from('member_checkins').select('id, member_id, status').eq('id', checkinId).maybeSingle()
     if (!checkin) return NextResponse.json({ error: 'Revisión no encontrada' }, { status: 404 })
+    if (!(await canManageMember(supabase, { callerId: caller.id, callerRole: callerProfile.role, memberId: checkin.member_id }))) {
+      return NextResponse.json({ error: NOT_YOUR_MEMBER }, { status: 403 })
+    }
 
     const { error } = await supabase
       .from('member_checkins')
@@ -55,6 +59,7 @@ export async function POST(req) {
           supabase,
           memberId: checkin.member_id,
           createdBy: caller.id,
+          callerRole: callerProfile.role,
         })
       : null
 

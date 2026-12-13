@@ -2,6 +2,7 @@ import { createClient } from '@supabase/supabase-js'
 import { NextResponse } from 'next/server'
 import { refineDietDraft } from '@/lib/dietGeneration'
 import { getOtherPeopleNames, scrubNames } from '@/lib/memberNameGuard'
+import { canManageMember, NOT_YOUR_MEMBER } from '@/lib/staffAccess'
 
 function getSupabase() {
   return createClient(
@@ -32,6 +33,10 @@ export async function POST(req) {
     const { memberId, calories, protein_g, carbs_g, fat_g, preview = false } = await req.json()
     if (!memberId) return NextResponse.json({ error: 'memberId requerido' }, { status: 400 })
 
+    if (!(await canManageMember(supabase, { callerId: user.id, callerRole: callerProfile.role, memberId }))) {
+      return NextResponse.json({ error: NOT_YOUR_MEMBER }, { status: 403 })
+    }
+
     // Obtener dieta actual
     const { data: currentDiet } = await supabase
       .from('member_diets')
@@ -58,7 +63,9 @@ export async function POST(req) {
       .not('email', 'like', '%@nlvipnutrition.internal')
       .limit(1)
       .maybeSingle()
-    const trainerId = adminProfile?.id || null
+    // Si la ajusta un entrenador, la dieta nueva es suya (así puede seguir
+    // editándola); si la ajusta el admin, del admin del gimnasio.
+    const trainerId = callerProfile.role === 'trainer' ? user.id : (adminProfile?.id || null)
 
     const oldMacros = {
       calories: currentDiet.diet_templates.calories,

@@ -4,6 +4,7 @@ import { z } from 'zod'
 import { checkRateLimit, getIdentifier } from '@/lib/rateLimit'
 import { refineRoutineDraft } from '@/lib/routineGeneration'
 import { classifyAndStoreCorrection } from '@/lib/correctionMemory'
+import { canManageMember, NOT_YOUR_MEMBER } from '@/lib/staffAccess'
 
 // refineRoutineDraft ahora también analiza por visión las fotos de progreso
 // más recientes del socio — una llamada extra que no existía antes.
@@ -62,6 +63,10 @@ export async function POST(req) {
     }
     const { routine, correction, memberId } = parsed.data
 
+    if (memberId && !(await canManageMember(supabase, { callerId: caller.id, callerRole: callerProfile.role, memberId }))) {
+      return NextResponse.json({ error: NOT_YOUR_MEMBER }, { status: 403 })
+    }
+
     const { routine: updatedRoutine, changeSummary } = await refineRoutineDraft({
       supabase,
       member_id: memberId || null,
@@ -69,7 +74,7 @@ export async function POST(req) {
       correction,
     })
 
-    const memoryUpdate = await classifyAndStoreCorrection({ correction, supabase, memberId: memberId || null, createdBy: caller.id })
+    const memoryUpdate = await classifyAndStoreCorrection({ correction, supabase, memberId: memberId || null, createdBy: caller.id, callerRole: callerProfile.role })
 
     return NextResponse.json({ success: true, updatedRoutine, changeSummary, memoryUpdate })
   } catch (error) {

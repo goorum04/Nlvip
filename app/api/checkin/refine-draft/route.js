@@ -5,6 +5,7 @@ import { checkRateLimit, getIdentifier } from '@/lib/rateLimit'
 import { refineRoutineDraft } from '@/lib/routineGeneration'
 import { refineDietDraft } from '@/lib/dietGeneration'
 import { classifyAndStoreCorrection } from '@/lib/correctionMemory'
+import { canManageMember, NOT_YOUR_MEMBER } from '@/lib/staffAccess'
 
 // refineDietDraft/refineRoutineDraft ahora también analizan por visión las
 // fotos de progreso más recientes del socio — una llamada extra que no
@@ -57,6 +58,9 @@ export async function POST(req) {
       .eq('id', checkinId)
       .single()
     if (fetchError || !checkin) return NextResponse.json({ error: 'Revisión no encontrada' }, { status: 404 })
+    if (!(await canManageMember(supabase, { callerId: caller.id, callerRole: callerProfile.role, memberId: checkin.member_id }))) {
+      return NextResponse.json({ error: NOT_YOUR_MEMBER }, { status: 403 })
+    }
     if (checkin.status !== 'draft_ready') {
       return NextResponse.json({ error: 'Esta revisión no tiene un borrador listo para ajustar' }, { status: 400 })
     }
@@ -86,7 +90,7 @@ export async function POST(req) {
         draft_fat_g: macros.fat_g,
         diet_change_summary: changeSummary || checkin.diet_change_summary,
       }).eq('id', checkinId)
-      const memoryUpdate = await classifyAndStoreCorrection({ correction, supabase, memberId: checkin.member_id, createdBy: caller.id })
+      const memoryUpdate = await classifyAndStoreCorrection({ correction, supabase, memberId: checkin.member_id, createdBy: caller.id, callerRole: callerProfile.role })
       return NextResponse.json({ success: true, target: 'diet', draftDietContent: content, macros, changeSummary, explanation, memoryUpdate })
     }
 
@@ -104,7 +108,7 @@ export async function POST(req) {
       draft_routine_data: updatedRoutine,
       routine_change_summary: changeSummary || checkin.routine_change_summary,
     }).eq('id', checkinId)
-    const memoryUpdate = await classifyAndStoreCorrection({ correction, supabase, memberId: checkin.member_id, createdBy: caller.id })
+    const memoryUpdate = await classifyAndStoreCorrection({ correction, supabase, memberId: checkin.member_id, createdBy: caller.id, callerRole: callerProfile.role })
     return NextResponse.json({ success: true, target: 'routine', draftRoutineData: updatedRoutine, changeSummary, memoryUpdate })
   } catch (error) {
     console.error('checkin/refine-draft error:', error)

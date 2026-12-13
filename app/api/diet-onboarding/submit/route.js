@@ -1,5 +1,6 @@
 import { createClient } from '@supabase/supabase-js'
 import { NextResponse } from 'next/server'
+import { canManageMember, NOT_YOUR_MEMBER } from '@/lib/staffAccess'
 import { sendNativePush } from '@/lib/push'
 import { sendPushToUser } from '@/lib/webpush'
 
@@ -34,6 +35,21 @@ export async function POST(req) {
       if (profile?.role !== 'admin' && profile?.role !== 'trainer') {
         return NextResponse.json({ error: 'Acceso denegado' }, { status: 403 })
       }
+      if (!(await canManageMember(supabaseAdmin, { callerId: user.id, callerRole: profile.role, memberId }))) {
+        return NextResponse.json({ error: NOT_YOUR_MEMBER }, { status: 403 })
+      }
+    }
+
+    // El cuestionario tiene que ser de ese socio: antes bastaba con conocer el
+    // id de un cuestionario ajeno para sobrescribir sus respuestas.
+    const { data: ownRequest } = await supabaseAdmin
+      .from('diet_onboarding_requests')
+      .select('id')
+      .eq('id', requestId)
+      .eq('member_id', memberId)
+      .maybeSingle()
+    if (!ownRequest) {
+      return NextResponse.json({ error: 'No encuentro ese cuestionario. Cierra la app, vuelve a abrirla e inténtalo otra vez.' }, { status: 404 })
     }
 
     // Update the request with answers and set status to 'submitted'
@@ -64,6 +80,7 @@ export async function POST(req) {
         completed_at: new Date().toISOString()
       })
       .eq('id', requestId)
+      .eq('member_id', memberId)
 
     if (error) throw error
 
